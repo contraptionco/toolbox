@@ -18,6 +18,12 @@ It also redirects `philipithomas.com` with HTTP 308 and `ilic.nyc` plus
 `www.ilic.nyc` with HTTP 307 to the fixed `https://www.philipithomas.com` origin,
 preserving each request's original escaped path and query string.
 
+The proxy allows up to 16 KiB of upstream response headers so sign-in redirects
+can carry the application security policies and signed session, completion, and
+analytics cookies. Response-body buffering remains disabled for streaming. Keep
+the large multi-cookie redirect cases in the isolated proxy test when changing
+these limits; a small health response does not exercise them.
+
 ## Staging, credentials, and database copy
 
 Merging this configuration cannot start the app. The heartbeat skips the service
