@@ -26,13 +26,54 @@ IMAGE = re.search(
 assert "@sha256:" in IMAGE, "Use the pinned deployment image for the fixture"
 
 
-def run_fixture():
+def auth_headers(new_subscriber=False):
+    # A representative authentication redirect with both CSPs and all of the
+    # returning-reader cookies. Values are deliberately synthetic and unusable.
+    # About 6 KiB reproduces the default 4 KiB buffer failure and leaves room for
+    # longer names/email addresses; first confirmation adds onboarding cookies.
+    headers = [
+        ("Cache-Control", "private, no-store"),
+        ("Vary", "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch"),
+        ("Content-Security-Policy", "default-src 'none'; report-uri /" + "p" * 1000),
+        ("Content-Security-Policy-Report-Only", "default-src 'none'; report-uri /" + "r" * 1000),
+    ]
+    cookies = [
+        ("__Host-bp_token", 1200),
+        ("__Host-bp_has_session", 1),
+        ("bp_token", 0),
+        ("bp_has_session", 0),
+        ("__Host-bp_magic_completion", 900),
+        ("__Host-bp_analytics", 500),
+        ("__Host-bp_visitor", 300),
+    ]
+    if new_subscriber:
+        cookies += [("__Host-bp_onboarding", 500), ("bp_onboarding", 0)]
+    for name, size in cookies:
+        attributes = "; Path=/; Secure; HttpOnly; SameSite=Lax"
+        if size == 0:
+            attributes += "; Max-Age=0"
+        headers.append(("Set-Cookie", name + "=" + "f" * size + attributes))
+    return headers
+
+
+def run_fixture(proxy_config=HERE / "nginx.conf"):
     project = "toolbox-bully-proxy-test-" + uuid.uuid4().hex[:12]
     with tempfile.TemporaryDirectory(prefix=project + "-") as directory:
         fixture = Path(directory)
         upstream = fixture / "upstream.conf"
         stream = fixture / "stream.txt"
         stream.write_bytes(b"s" * 8192)
+        auth_locations = []
+        for new_subscriber, path in [(False, "/auth/verify"), (True, "/auth/confirm")]:
+            header_lines = "\n".join(
+                "            add_header " + name + " " + json.dumps(value) + " always;"
+                for name, value in auth_headers(new_subscriber)
+            )
+            auth_locations.append(
+                "        location = " + path + " {\n" + header_lines + "\n"
+                '            return 307 "https://' + HOST + '/auth/complete";\n'
+                "        }"
+            )
         upstream.write_text("""
 worker_processes 1;
 pid /tmp/nginx.pid;
@@ -52,6 +93,7 @@ http {
             alias /fixtures/stream.txt;
             limit_rate 1024;
         }
+AUTH_LOCATIONS
         location / {
             default_type application/json;
             add_header X-Robots-Tag index;
@@ -59,7 +101,7 @@ http {
         }
     }
 }
-""")
+""".replace("AUTH_LOCATIONS", "\n".join(auth_locations)))
         compose = {
             "services": {
                 "app": {
@@ -76,7 +118,7 @@ http {
                 "proxy": {
                     "image": IMAGE,
                     "entrypoint": ["nginx", "-g", "daemon off;"],
-                    "volumes": [f"{HERE / 'nginx.conf'}:/etc/nginx/nginx.conf:ro"],
+                    "volumes": [f"{proxy_config}:/etc/nginx/nginx.conf:ro"],
                     "read_only": True,
                     "tmpfs": ["/tmp:size=32m,mode=1777"],
                     "mem_limit": "64m",
@@ -114,7 +156,7 @@ http {
                     method, path, body=body, headers={"Host": HOST, **(headers or {})}
                 )
                 response = connection.getresponse()
-                return response.status, dict(response.getheaders()), response.read()
+                return response.status, response.headers, response.read()
             except http.client.RemoteDisconnected:
                 return 444, {}, b""
             finally:
@@ -151,6 +193,19 @@ http {
             _, _, body = request(headers={"X-Forwarded-For": "198.51.100.99"})
             assert json.loads(body)["xff"] == ""
             checks += 1
+
+            # Proxy buffering being disabled does not remove nginx's header
+            # buffer limit. Forward the redirect and every Set-Cookie intact.
+            for new_subscriber, path in [(False, "/auth/verify"), (True, "/auth/confirm")]:
+                status, headers, _ = request(path + "?token=fixture-only")
+                assert status == 307, (path, status)
+                assert headers["Location"] == "https://" + HOST + "/auth/complete"
+                expected = auth_headers(new_subscriber)
+                assert headers.get_all("Set-Cookie") == [value for name, value in expected if name == "Set-Cookie"]
+                for name, value in expected:
+                    if name != "Set-Cookie":
+                        assert headers[name] == value, name
+                checks += 7
 
             for host in ["localhost", "bully-pulpit.contraption.co", HOST + ".evil.test", HOST + ":8080"]:
                 assert request(headers={"Host": host})[0] == 444, host
