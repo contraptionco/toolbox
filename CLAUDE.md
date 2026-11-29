@@ -4,6 +4,12 @@ This Mac mini is the production server. Toolbox runs the applications, databases
 Cloudflare Tunnel, backups, and other host services. A scheduled macOS LaunchAgent
 invokes the heartbeat from `/Users/philip/code/toolbox` every minute.
 
+Project skills in `.claude/skills/` hold the step-by-step procedures:
+`validate` (local checks matching CI), `dashboard-demo` (UI work against
+synthetic data), `cloudflare-change` (tunnel, DNS and Access edits), and
+`production-rollout` (user-requested rollouts only). The rules in this file
+apply whether or not a skill is loaded.
+
 Postcard and its PostgreSQL database are the critical application services on this
 Mac. Bully Pulpit is also critical. Check its runtime markers and current DNS
 before assuming the prepared local deployment is serving production. Preserve
@@ -56,24 +62,15 @@ reference consistent, but never replace the remote configuration wholesale with
 the local file. Never print tunnel credentials, environment values, or the full
 LaunchAgent state, which can contain secrets.
 
-## Cloudflare MCP
+## Cloudflare
 
-- Cloudflare's official MCP server is configured in this Mac's Codex host as
-  `cloudflare`, at `https://mcp.cloudflare.com/mcp`, with OAuth authorization.
-  Prefer it for Cloudflare account, Access, DNS and tunnel operations. Use the
-  existing authorization; do not print or copy its stored tokens.
-- If tools have not appeared in an existing chat, the local Codex app-server
-  supports `mcpServerStatus/list` and `mcpServer/tool/call`. An ephemeral thread
-  can call those tools without starting a model turn. This is a client loading
-  issue, not evidence that OAuth failed. Do not silently switch credentials.
-- The desktop-bundled CLI is currently
-  `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`. Verify its
-  path before use; the older `codex` shim may be stale. For a required reconnect,
-  `codex mcp login cloudflare --no-browser --scopes ...` prints a login link and
-  accepts the final callback URL. Keep callback codes and tokens out of logs.
-- Search the MCP API schema before requests, request only needed permissions,
-  and treat authentication as access to tools, not blanket permission to change
-  production. Back up remote configuration privately before authorized edits.
+- The project `.mcp.json` declares Cloudflare's official MCP server as
+  `cloudflare` (`https://mcp.cloudflare.com/mcp`, OAuth). Prefer it for
+  Cloudflare account, Access, DNS and tunnel operations. Use the existing
+  authorization; never print or copy its stored tokens or silently switch to
+  other credentials. Authentication grants tool access, not blanket permission
+  to change production.
+- Follow the `cloudflare-change` skill for any tunnel, DNS or Access change.
 - `toolbox.contraption.co` uses first-party owner authentication after the verified
   auth cutover. Preserve the shared “Philip secure” Access policy and all unrelated
   Access applications. Do not add bypass or service-token rules for testing.
@@ -115,12 +112,8 @@ LaunchAgent state, which can contain secrets.
   atomically by the heartbeat. Missing/stale evidence must not appear healthy.
 - The first release has live readings only. DuckDB is a candidate if historical
   metrics are added later; do not add raw-log retention by default.
-- For UI work, run `bundle install`, then `ruby web/server.rb --demo` in the
-  development clone. This binds to **127.0.0.1:4179** and uses synthetic data only.
-  Demo email codes go to an ephemeral private local file printed at startup.
-  There is no auth-bypass mode that reads the production host. Stop demo servers
-  after testing. Match Bully Pulpit's typography, warm colors and square controls.
-  Reuse the README's `assets/toolbox.svg` logo rather than inventing a wordmark.
+- For UI work, use the `dashboard-demo` skill (synthetic demo server on
+  **127.0.0.1:4179**). There is no auth-bypass mode that reads the production host.
 
 ## Retired Manual location bridge
 
@@ -140,15 +133,19 @@ LaunchAgent state, which can contain secrets.
   production `config.rb` as deployment checkouts. Read-only inspection is fine.
   Do not edit files, switch branches, pull, stash, reset, clean, or run tests there
   as part of development.
-- Use a separate clone under `/Users/philip/development/`. A separate development
-  environment is not required for this project. Do not reconfigure Docker, create
-  a VM, or move production services merely to develop Toolbox.
-- When starting from `main`, first pull the latest `main` **in the development
-  clone**, then create a feature branch. If the task opens in the production
-  checkout, create or select the development clone before doing either operation.
+- Develop in a Claude Code worktree (`.claude/worktrees/<name>`, ignored by git)
+  or in a separate clone under `/Users/philip/development/`. A worktree shares
+  the production checkout's object store and refs, so never check out, reset or
+  push `main` from it, and never run `git stash` (the stash stack is shared).
+- Start new work from the latest remote `main`: `git fetch origin` and branch
+  from `origin/main` in the worktree or clone, never by pulling in the production
+  checkout. If a session opens in the production checkout itself, create or
+  select a worktree or development clone before making any change.
+- A separate development environment is not required. Do not reconfigure
+  Docker, create a VM, or move production services merely to develop Toolbox.
 - Keep production configuration, runtime state, secrets, and persistent data in
   their existing locations unless the user explicitly requests a rollout that
-  changes them. Never copy production secrets into the development clone.
+  changes them. Never copy production secrets into the development checkout.
 
 ## Production boundaries
 
@@ -174,33 +171,26 @@ LaunchAgent state, which can contain secrets.
 
 ## Validation
 
-Run the unit tests and shell syntax check from the development clone:
-
-```sh
-bundle install
-ruby -Itest -e 'Dir["test/**/*_test.rb"].sort.each { |file| require_relative file }'
-zsh -n heartbeat.sh
-node --check web/public/app.js
-node --check web/public/sw.js
-git diff --check
-```
+Run the `validate` skill from the development checkout before every commit. It
+mirrors CI: Ruby unit tests, browser script checks, dashboard browser tests,
+heartbeat syntax, Bully Pulpit guard tests, and `git diff --check`.
 
 Tests must use temporary repositories/directories and fake service commands, and
 must not require production Docker, 1Password, network services, or credentials.
 Keep new tests focused on the changed behavior and meaningful failure cases.
 
-For an explicitly requested production rollout, preserve a recovery path and
-verify the affected public application as well as its health endpoint. A healthy
-container or successful health route does not prove the real application works.
-Do not print secret values while collecting evidence.
+For an explicitly requested production rollout, follow the `production-rollout`
+skill. Do not print secret values while collecting evidence.
 
 ## Pull requests
 
 1. Open a full, non-draft PR for changes.
-2. Poll until CI passes and address failures before completing the task.
-3. After CI passes, poll the PR for an additional 10 minutes and address review
-   comments. Reply in each addressed thread and resolve it when applicable.
-   Stop polling early if the PR is merged or closed.
+2. Watch CI until it passes and address failures before completing the task
+   (in the Claude desktop app, use its PR monitoring/Auto-fix; elsewhere, poll
+   with `gh pr checks`).
+3. After CI passes, keep watching the PR for an additional 10 minutes and
+   address review comments. Reply in each addressed thread and resolve it when
+   applicable. Stop early if the PR is merged or closed.
 4. Keep a safety-hardening PR unmerged unless the user requests the merge or
    rollout. The production heartbeat follows `main`, so merging can change the
    live server automatically, including restarting the tunnel.

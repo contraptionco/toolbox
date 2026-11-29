@@ -95,7 +95,7 @@ future cross-container search and the limits of a nominal 24-hour retention peri
 
 ### Develop and verify the dashboard
 
-Use a separate development clone as described in [AGENTS.md](AGENTS.md):
+Use a separate development clone as described in [CLAUDE.md](CLAUDE.md):
 
 ```sh
 bundle config set --local path .runtime/bundle
@@ -462,7 +462,7 @@ git switch -c my-change
 
 Use your fork's remote URL if appropriate. A separate development environment is
 not necessary for editing Toolbox and running its unit tests. See
-[AGENTS.md](AGENTS.md) for the production boundaries, test commands, and PR workflow.
+[CLAUDE.md](CLAUDE.md) for the production boundaries, test commands, and PR workflow.
 
 Do not start Toolbox from the development clone. Its configuration still names
 the production Docker containers, data, ports, and application repositories.

@@ -9,3 +9,4 @@ log_files.yml
 .bundle/
 __pycache__/
 *.py[cod]
+.claude/worktrees/
