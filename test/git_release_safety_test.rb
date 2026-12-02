@@ -240,7 +240,7 @@ class GitReleaseSafetyTest < Minitest::Test
         File.write(File.join(service[:local_path], 'app.txt'), 'dirty')
         assert_raises(RuntimeError) { Core::GitService.update_git_service(service) }
         git(service[:local_path], 'restore', 'app.txt')
-        File.write(File.join(service[:local_path], 'AGENTS.md'), 'development instructions')
+        File.write(File.join(service[:local_path], 'CLAUDE.md'), 'development instructions')
         assert_raises(RuntimeError) { Core::GitService.update_git_service(service) }
       end
       refute stopped

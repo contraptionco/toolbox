@@ -1,0 +1,23 @@
+{
+  "enabledMcpjsonServers": ["cloudflare"],
+  "permissions": {
+    "ask": [
+      "Bash(./heartbeat.sh:*)",
+      "Bash(zsh heartbeat.sh:*)",
+      "Bash(./toolbox.rb:*)",
+      "Bash(ruby toolbox.rb:*)",
+      "Bash(ruby install_launch_agent.rb:*)",
+      "Bash(ruby install_papertrail.rb:*)",
+      "Bash(ruby scripts/postgres_backup.rb:*)",
+      "Bash(docker system prune:*)",
+      "Bash(docker volume rm:*)",
+      "Bash(docker rm:*)",
+      "Bash(docker stop:*)",
+      "Bash(docker restart:*)",
+      "Bash(launchctl:*)",
+      "Bash(git stash:*)",
+      "Bash(git push origin main:*)",
+      "Bash(gh pr merge:*)"
+    ]
+  }
+}
