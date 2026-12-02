@@ -502,14 +502,38 @@ source-validation rejection leaves its existing container running and reports a 
 Do not remove local files or relax the checks just to silence that failure.
 
 On macOS, the disk check accounts for storage the operating system can reclaim,
-while requiring at least 20 GiB to be immediately free before work starts. It
-blocks at 90% effective usage, or when that physical reserve is unavailable, and
-still warns about high raw usage. If macOS capacity information is unavailable,
-the original `df` percentage limit applies along with the physical reserve.
-Other operating systems retain the 90% `df` limit. The reserve is a starting
-floor, not a guarantee that every backup or build fits; disk usage is checked
-again after the run. Diagnose disk pressure separately; do not lower these
-guards or prune production volumes as part of development.
+but gates work on space that is immediately free, because Docker's writes do not
+make macOS purge reclaimable storage first. There are two floors:
+
+- **Deploy reserve, 10 GiB.** Below it, new releases pause. Git services that are
+  already running stay on their current release, while a service that is down is
+  still recovered through its normal guarded path. The heartbeat reports a `disk`
+  failure so the pause is visible. Bully Pulpit's `deploy.py` enforces the same
+  10 GiB before it builds.
+- **Hard floor, 5 GiB.** Below it, or at 90% effective usage, the heartbeat stops
+  before touching services, and Toolbox refuses to update itself.
+
+Raw usage above 80% still warns. If macOS capacity information is unavailable,
+the `df` percentage limit applies along with both floors. Other operating
+systems keep the 90% `df` limit. The floors are starting reserves, not a promise
+that every backup or build fits; disk usage is checked again after the run.
+
+When free space is below the deploy reserve and macOS reports reclaimable space,
+the heartbeat asks Time Machine to thin its local snapshots
+(`tmutil thinlocalsnapshots`), at most once an hour. Each daily backup keeps a
+volume-wide local snapshot for about a day. That snapshot also pins Docker.raw
+blocks Docker has since freed, even though Docker.raw is excluded from the backup.
+Thinning never touches the backup disk. The dashboard shows how many local
+snapshots exist; it has no button for this because it stays read-only.
+
+Release images are kept by count as well as by age. For each repository in
+`RELEASE_IMAGE_RETENTION`, the heartbeat keeps the newest three images, every
+image a container uses, and every image named by a deployment record (current,
+previous and pending). It removes older tags without force, so Docker refuses
+to delete anything in use. An unreadable deployment record skips retention for
+that repository. Images and build cache older than seven days are still pruned
+daily. Diagnose disk pressure separately; do not lower these guards or prune
+production volumes as part of development.
 
 ## Security: Automatic screen locking
 

@@ -302,6 +302,19 @@ module Config
     { name: 'bully-pulpit-production-analytics', containers: ['bully-pulpit-production-analytics'], enabled_if: "#{DATA_DIR}/bully-pulpit/analytics" }
   ].freeze
 
+  # Release images kept by count rather than only by age. Each Bully Pulpit
+  # release adds about 3 GB of unique layers and main can deploy several times a
+  # day, so a seven-day age limit alone kept roughly 50 GB of old releases.
+  # Images used by any container or named by a deployment record are always kept.
+  RELEASE_IMAGE_RETENTION = [
+    {
+      repository: 'bully-pulpit-production',
+      keep: 3,
+      protected_records: %w[deployment.json previous-deployment.json pending-deployment.json]
+        .map { |file| "#{DATA_DIR}/bully-pulpit/#{file}" }
+    }
+  ].freeze
+
   #-----------------------------------------------------------------------------------
   # CLOUDFLARE TUNNEL CONFIGURATION - REQUIRED
   #-----------------------------------------------------------------------------------

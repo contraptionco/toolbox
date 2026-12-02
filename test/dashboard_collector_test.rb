@@ -264,11 +264,39 @@ class DashboardCollectorTest < Minitest::Test
 
   def test_immediate_free_reserve_cannot_be_satisfied_by_reclaimable_capacity
     @runner.add(native_capacity_command, JSON.generate('NSURLVolumeTotalCapacityKey' => 500 * GIB,
-                                                       'NSURLVolumeAvailableCapacityKey' => 19 * GIB,
+                                                       'NSURLVolumeAvailableCapacityKey' => 4 * GIB,
                                                        'NSURLVolumeAvailableCapacityForImportantUsageKey' => 220 * GIB))
-    disk = @collector.snapshot[:host][:disk]
+    result = @collector.snapshot
+    disk = result[:host][:disk]
     assert_equal 'critical', disk[:level]
-    assert_equal 19 * GIB, disk[:free_bytes]
+    assert disk[:deploys_paused]
+    assert_equal 4 * GIB, disk[:free_bytes]
+    assert_includes result[:warnings], Dashboard::Collector::DISK_CRITICAL_WARNING
+  end
+
+  def test_below_deploy_reserve_pauses_releases_without_critical_state
+    @runner.add(native_capacity_command, JSON.generate('NSURLVolumeTotalCapacityKey' => 500 * GIB,
+                                                       'NSURLVolumeAvailableCapacityKey' => 9 * GIB,
+                                                       'NSURLVolumeAvailableCapacityForImportantUsageKey' => 220 * GIB))
+    result = @collector.snapshot
+    disk = result[:host][:disk]
+    assert_equal 'warning', disk[:level]
+    assert disk[:deploys_paused]
+    assert_equal 10 * GIB, disk[:minimum_free_bytes]
+    assert_equal 5 * GIB, disk[:hard_minimum_free_bytes]
+    assert_includes result[:warnings], Dashboard::Collector::DISK_DEPLOY_WARNING
+    refute_includes result[:warnings], Dashboard::Collector::DISK_CRITICAL_WARNING
+  end
+
+  def test_time_machine_snapshots_are_counted_and_optional
+    disk = @collector.snapshot[:host][:disk]
+    assert_equal 1, disk[:time_machine_snapshots]
+    refute disk[:deploys_paused]
+
+    @runner.add(time_machine_command, '', success: false, stderr: 'unavailable')
+    result = @collector.snapshot
+    assert_nil result[:host][:disk][:time_machine_snapshots]
+    assert_empty result[:errors]
   end
 
   def test_failed_inventory_reports_unknown_instead_of_claiming_services_stopped
@@ -622,6 +650,13 @@ class DashboardCollectorTest < Minitest::Test
     @runner.add(['/usr/sbin/sysctl', '-n', 'vm.loadavg'], '{ 0.4 0.6 0.8 }')
     @runner.add(['/usr/sbin/sysctl', '-n', 'kern.boottime'], "{ sec = #{@now.to_i - 7200}, usec = 0 }")
     @runner.add(['/usr/bin/pgrep', '-x', 'netdata'], "9876\n")
+    @runner.add(time_machine_command, "Snapshots for volume group containing disk /:\n" \
+                                      "com.apple.TimeMachine.2026-11-02-190000.local\n" \
+                                      "com.apple.os.update-ABCDEF\n")
+  end
+
+  def time_machine_command
+    ['/usr/bin/tmutil', 'listlocalsnapshots', '/']
   end
 
   def native_capacity_command

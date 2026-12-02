@@ -1,6 +1,7 @@
 require 'fileutils'
 require_relative '../config'
 require_relative 'disk_monitor'
+require_relative 'disk_relief'
 require_relative 'docker_service'
 require_relative 'git_service'
 require_relative 'one_password'
@@ -43,11 +44,11 @@ module Core
       end
     end
 
-    def self.start_git_services
+    def self.start_git_services(deploys_allowed: true)
       failures = []
 
       Config::GIT_SERVICES.each do |service_config|
-        Core::GitService.update_git_service(service_config)
+        Core::GitService.update_git_service(service_config, deploys_allowed: deploys_allowed)
       rescue StandardError => e
         puts "Git service #{service_config[:name]} failed: #{e.message}"
         failures << { component: "git:#{service_config[:name]}", error: e }
@@ -61,11 +62,20 @@ module Core
     end
 
     def self.prune_docker_cache
-      Core::DockerService.prune_old_cache
-      []
-    rescue StandardError => e
-      puts "Docker image/cache pruning failed: #{e.message}"
-      [{ component: 'docker:prune', error: e }]
+      failures = []
+      begin
+        Core::DockerService.prune_release_images
+      rescue StandardError => e
+        puts "Release image retention failed: #{e.message}"
+        failures << { component: 'docker:retention', error: e }
+      end
+      begin
+        Core::DockerService.prune_old_cache
+      rescue StandardError => e
+        puts "Docker image/cache pruning failed: #{e.message}"
+        failures << { component: 'docker:prune', error: e }
+      end
+      failures
     end
 
     def self.start_system_services
@@ -102,6 +112,7 @@ module Core
 
     def self.preflight_disk!
       status = Core::DiskMonitor.check
+      status = Core::DiskMonitor.check if status.deploy_blocked? && Core::DiskRelief.relieve(status)
       return status unless status.critical?
 
       raise RunFailed, "Toolbox preflight failed: disk usage is #{status.percent_used}%"
@@ -153,7 +164,18 @@ module Core
       # Backups are configured with Postgres first and run before deployments.
       # Each script and Git service records its own failure so the rest still run.
       failures.concat(run_scripts)
-      failures.concat(start_git_services)
+
+      # Backups and retention may have changed free space since preflight.
+      # Below the deploy reserve, running services stay on their current
+      # release; services that are down are still recovered.
+      deploys_allowed = begin
+        !Core::DiskMonitor.check.deploy_blocked?
+      rescue StandardError => e
+        puts "Disk usage check before deploys failed: #{e.message}"
+        false
+      end
+      puts 'Free space is below the deploy reserve; pausing new releases.' unless deploys_allowed
+      failures.concat(start_git_services(deploys_allowed: deploys_allowed))
 
       begin
         disk_status = Core::DiskMonitor.check
@@ -161,6 +183,14 @@ module Core
           failures << {
             component: 'disk',
             error: StandardError.new("disk usage is #{disk_status.percent_used}%")
+          }
+        elsif disk_status.deploy_blocked? || !deploys_allowed
+          failures << {
+            component: 'disk',
+            error: StandardError.new(
+              format('deploys paused: %.1f GiB immediately free; %d GiB required',
+                     disk_status.available_bytes.to_i.fdiv(1024**3), Core::DiskMonitor::DEPLOY_FREE_BYTES / 1024**3)
+            )
           }
         end
       rescue StandardError => e

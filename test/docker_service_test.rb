@@ -286,6 +286,136 @@ class DockerServiceTest < Minitest::Test
     end
   end
 
+  RELEASE_REPO = 'bully-pulpit-production'.freeze
+
+  def release_id(digit)
+    "sha256:#{digit.to_s * 64}"
+  end
+
+  # Seven releases, newest first by creation time; release 1 has two tags.
+  def release_listing
+    [
+      [7, 'r7', '2026-12-02 10:00:00 -0500 EST'], [6, 'r6', '2026-12-02 09:00:00 -0500 EST'],
+      [5, 'r5', '2026-12-01 09:00:00 -0500 EST'], [4, 'r4', '2026-11-30 09:00:00 -0500 EST'],
+      [3, 'r3', '2026-11-29 09:00:00 -0500 EST'], [2, 'r2', '2026-11-28 09:00:00 -0500 EST'],
+      [1, 'r1-short', '2026-11-27 09:00:00 -0500 EST'], [1, 'r1-sha', '2026-11-27 09:00:00 -0500 EST'],
+      [8, '<none>', '2026-11-20 09:00:00 -0500 EST']
+    ].shuffle(random: Random.new(4)).map { |digit, tag, created| "#{release_id(digit)}\t#{tag}\t#{created}\n" }.join
+  end
+
+  def run_retention(directory, references:, records: {}, listing: release_listing, failing_tags: [])
+    paths = %w[deployment.json previous-deployment.json pending-deployment.json].map { |file| File.join(directory, file) }
+    records.each { |file, content| File.write(File.join(directory, file), content) }
+    commands = []
+    runner = lambda do |*arguments, **_options|
+      commands << arguments
+      case arguments[1]
+      when 'ps' then [references.join("\n") + "\n", '', FakeStatus.new(true)]
+      when 'image'
+        if arguments[2] == 'ls'
+          [listing, '', FakeStatus.new(true)]
+        else
+          failed = failing_tags.include?(arguments.last.split(':', 2).last)
+          ['', failed ? 'conflict: image is being used' : '', FakeStatus.new(!failed)]
+        end
+      else raise "unexpected #{arguments.inspect}"
+      end
+    end
+    removed = nil
+    output, = capture_output do
+      Core::CommandRunner.stub(:capture3, runner) do
+        removed = Core::DockerService.prune_release_images([{ repository: RELEASE_REPO, keep: 3, protected_records: paths }])
+      end
+    end
+    [removed, commands.select { |command| command[1, 2] == %w[image rm] }.map(&:last), output, commands]
+  end
+
+  def test_release_retention_keeps_newest_recorded_and_in_use_images
+    Dir.mktmpdir do |directory|
+      removed, removals, output, commands = run_retention(
+        directory,
+        references: ["sha256:#{'4' * 64}", "#{RELEASE_REPO}:r2", 'postcard', 'python:3.13@sha256:abc'],
+        records: { 'previous-deployment.json' => JSON.generate('image' => release_id(1)) }
+      )
+
+      assert_equal ["#{RELEASE_REPO}:r3"], removals
+      assert_equal 1, removed
+      assert_includes output, 'keeping the newest 3'
+      assert_includes commands, ['docker', 'ps', '--all', '--no-trunc', '--format', '{{.Image}}']
+      refute(commands.any? { |command| command.include?('--force') || command.include?('-f') })
+    end
+  end
+
+  def test_release_retention_removes_every_tag_of_an_unprotected_image
+    Dir.mktmpdir do |directory|
+      _removed, removals, = run_retention(directory, references: [])
+      assert_equal %w[r1-sha r1-short r2 r3 r4].map { |tag| "#{RELEASE_REPO}:#{tag}" }.sort, removals.sort
+      refute_includes removals, "#{RELEASE_REPO}:<none>"
+    end
+  end
+
+  def test_short_image_id_references_protect_their_image
+    Dir.mktmpdir do |directory|
+      _removed, removals, = run_retention(directory, references: ['333333333333'])
+      refute_includes removals, "#{RELEASE_REPO}:r3"
+    end
+  end
+
+  def test_release_retention_reports_docker_refusals_without_raising
+    Dir.mktmpdir do |directory|
+      removed, removals, output, = run_retention(directory, references: [], failing_tags: ['r2'])
+      assert_includes removals, "#{RELEASE_REPO}:r2"
+      assert_equal 4, removed
+      assert_includes output, "Kept #{RELEASE_REPO}:r2"
+    end
+  end
+
+  def test_unreadable_deployment_record_stops_retention
+    ['{', '{}', JSON.generate('image' => 'latest'), JSON.generate('image' => 7)].each do |content|
+      Dir.mktmpdir do |directory|
+        error = assert_raises(RuntimeError) do
+          run_retention(directory, references: [], records: { 'deployment.json' => content })
+        end
+        assert_includes error.message, 'deployment.json'
+      end
+    end
+  end
+
+  def test_digest_reference_to_release_repository_stops_retention
+    Dir.mktmpdir do |directory|
+      error = assert_raises(RuntimeError) do
+        run_retention(directory, references: ["#{RELEASE_REPO}@sha256:#{'f' * 64}"])
+      end
+      assert_includes error.message, 'by digest'
+    end
+  end
+
+  def test_unexpected_listing_stops_retention
+    ["not-an-id\tr1\t2026-12-02 10:00:00 -0500 EST\n", "#{'sha256:' + '1' * 64}\tr1\tyesterday\n"].each do |listing|
+      Dir.mktmpdir do |directory|
+        assert_raises(RuntimeError) { run_retention(directory, references: [], listing: listing) }
+      end
+    end
+  end
+
+  def test_invalid_keep_count_is_rejected
+    capture_output do
+      Core::CommandRunner.stub(:capture3, ["\n", '', FakeStatus.new(true)]) do
+        assert_raises(ArgumentError) do
+          Core::DockerService.prune_release_images([{ repository: RELEASE_REPO, keep: 0 }])
+        end
+      end
+    end
+  end
+
+  def test_production_retention_protects_bully_pulpit_records
+    rule = Config::RELEASE_IMAGE_RETENTION.find { |item| item[:repository] == RELEASE_REPO }
+    assert_operator rule[:keep], :>=, 2
+    %w[deployment.json previous-deployment.json pending-deployment.json].each do |file|
+      assert_includes rule[:protected_records], "#{Config::DATA_DIR}/bully-pulpit/#{file}"
+    end
+  end
+
   private
 
   def assert_sequence(command, *sequence)

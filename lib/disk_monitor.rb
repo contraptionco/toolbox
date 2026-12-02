@@ -7,7 +7,10 @@ module Core
     WARN_PERCENT = 80
     CRITICAL_PERCENT = 90
     COMMAND_TIMEOUT = 10
-    MIN_FREE_BYTES = 20 * 1024**3
+    # Below the hard floor the heartbeat stops before touching services. Between
+    # the floors, crashed services are still recovered but new releases wait.
+    HARD_FREE_BYTES = 5 * 1024**3
+    DEPLOY_FREE_BYTES = 10 * 1024**3
     MACOS_CAPACITY_SCRIPT = <<~JAVASCRIPT.freeze
       function run(argv) {
         ObjC.import('Foundation');
@@ -22,9 +25,21 @@ module Core
     JAVASCRIPT
 
     Status = Struct.new(:percent_used, :level, :available_bytes, :effective_percent_used,
-                        :effective_available_bytes, keyword_init: true) do
+                        :effective_available_bytes, :deploy_reserve_exhausted, keyword_init: true) do
       def critical?
         level == :critical
+      end
+
+      # New builds and releases need the larger reserve.
+      def deploy_blocked?
+        critical? || deploy_reserve_exhausted == true
+      end
+
+      # Space macOS reports it could free, such as local Time Machine snapshots.
+      def reclaimable_bytes
+        return 0 unless effective_available_bytes && available_bytes
+
+        [effective_available_bytes - available_bytes, 0].max
       end
     end
 
@@ -49,10 +64,11 @@ module Core
         effective_percent_used = ((capacity.fetch(:total_bytes) - effective_available_bytes) * 100.0 /
                                   capacity.fetch(:total_bytes)).ceil
       end
-      reserve_exhausted = macos && available_bytes < MIN_FREE_BYTES
+      reserve_exhausted = macos && available_bytes < HARD_FREE_BYTES
+      deploy_reserve_exhausted = macos && available_bytes < DEPLOY_FREE_BYTES
       level = if reserve_exhausted || effective_percent_used >= CRITICAL_PERCENT
                 :critical
-              elsif [percent_used, effective_percent_used].max >= WARN_PERCENT
+              elsif deploy_reserve_exhausted || [percent_used, effective_percent_used].max >= WARN_PERCENT
                 :warning
               else
                 :ok
@@ -60,7 +76,9 @@ module Core
 
       details = "Disk usage is #{percent_used}%"
       if macos
-        details += format('; %.1f GiB immediately free (minimum: 20 GiB)', available_bytes.fdiv(1024**3))
+        details += format('; %.1f GiB immediately free (deploy minimum: %d GiB; hard minimum: %d GiB)',
+                          available_bytes.fdiv(1024**3), DEPLOY_FREE_BYTES / 1024**3, HARD_FREE_BYTES / 1024**3)
+        details += '; new deploys are paused' if deploy_reserve_exhausted && !reserve_exhausted
         if capacity
           details += format('; %.1f GiB available including reclaimable space (%d%% effectively used)',
                             effective_available_bytes.fdiv(1024**3), effective_percent_used)
@@ -77,7 +95,8 @@ module Core
 
       Status.new(percent_used: percent_used, level: level, available_bytes: available_bytes,
                  effective_percent_used: effective_percent_used,
-                 effective_available_bytes: effective_available_bytes)
+                 effective_available_bytes: effective_available_bytes,
+                 deploy_reserve_exhausted: deploy_reserve_exhausted)
     end
 
     def self.parse_usage(output)

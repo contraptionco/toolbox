@@ -13,6 +13,8 @@ module Dashboard
     LOG_BYTES = 128 * 1024
     MAX_LOG_LINES = 200
     MAX_CONTAINERS = 128
+    DISK_CRITICAL_WARNING = 'Disk capacity is below the safety threshold; the heartbeat has stopped.'.freeze
+    DISK_DEPLOY_WARNING = 'Free space is below the deploy reserve; new releases are paused.'.freeze
     NAME = /\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\z/
     SHA = /\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z/
     IMAGE_ID = /\Asha256:[0-9a-f]{64}\z/
@@ -89,7 +91,9 @@ module Dashboard
       warnings << 'The heartbeat has not completed recently.' if deployment[:status] == 'stale'
       warnings << 'The last heartbeat failed.' if deployment[:status] == 'failed'
       if host.dig(:disk, :level) == 'critical'
-        warnings << 'Disk capacity is below the deployment safety threshold.'
+        warnings << DISK_CRITICAL_WARNING
+      elsif host.dig(:disk, :deploys_paused)
+        warnings << DISK_DEPLOY_WARNING
       end
       { generated_at: timestamp, host: host, deployment: deployment,
         applications: applications, containers: containers, warnings: warnings,
@@ -348,16 +352,29 @@ module Dashboard
           # Same fail-closed disk thresholds as the production disk guard.
         end
       end
-      level = if (@platform.include?('darwin') && immediate < Core::DiskMonitor::MIN_FREE_BYTES) || effective >= Core::DiskMonitor::CRITICAL_PERCENT
+      macos = @platform.include?('darwin')
+      deploys_paused = macos && immediate < Core::DiskMonitor::DEPLOY_FREE_BYTES
+      level = if (macos && immediate < Core::DiskMonitor::HARD_FREE_BYTES) || effective >= Core::DiskMonitor::CRITICAL_PERCENT
                 'critical'
-              elsif [usage[:percent_used], effective].max >= Core::DiskMonitor::WARN_PERCENT
+              elsif deploys_paused || [usage[:percent_used], effective].max >= Core::DiskMonitor::WARN_PERCENT
                 'warning'
               else
                 'ok'
               end
       { total_bytes: total, free_bytes: immediate, available_bytes: available,
         used_percent: usage[:percent_used], effective_used_percent: effective, level: level,
-        minimum_free_bytes: Core::DiskMonitor::MIN_FREE_BYTES, reclaimable_available: reclaimable_available }
+        minimum_free_bytes: Core::DiskMonitor::DEPLOY_FREE_BYTES, hard_minimum_free_bytes: Core::DiskMonitor::HARD_FREE_BYTES,
+        deploys_paused: deploys_paused || level == 'critical', reclaimable_available: reclaimable_available,
+        time_machine_snapshots: (time_machine_snapshot_count if macos) }
+    end
+
+    # Local Time Machine snapshots pin space that Docker has already freed.
+    # Fixed, read-only listing; nil when tmutil is unavailable.
+    def time_machine_snapshot_count
+      output = command('/usr/bin/tmutil', 'listlocalsnapshots', '/', limit: 64 * 1024)
+      output.lines.count { |line| line.start_with?('com.apple.TimeMachine.') }
+    rescue Unavailable
+      nil
     end
 
     def memory_usage

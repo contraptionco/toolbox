@@ -419,6 +419,29 @@ module Core
       false
     end
 
+    # While new releases are paused, only a service that is down goes through
+    # the normal update path. Its own guards and readiness checks still apply.
+    def self.recovery_required?(service_config)
+      local_path = service_config[:local_path]
+      return true unless local_path && Dir.exist?(local_path)
+
+      if service_config[:container_config]
+        !Core::DockerService.container_running?(service_config[:name])
+      elsif (readiness_services = required_compose_services(service_config))
+        compose_recovery_required?(local_path, service_config[:compose_file], readiness_services)
+      elsif service_config[:use_compose] || service_config[:compose_override]
+        stdout, stderr, status = Dir.chdir(local_path) do
+          run_command(*compose_command(service_config[:compose_file]), 'ps', '-q',
+                      timeout: DOCKER_QUERY_TIMEOUT, label: 'Docker Compose status')
+        end
+        raise "Docker Compose status failed for #{service_config[:name]}: #{stderr}" unless status.success?
+
+        stdout.strip.empty?
+      else
+        false
+      end
+    end
+
     def self.compose_file_path(local_path)
       %w[compose.yml compose.yaml docker-compose.yml docker-compose.yaml]
         .map { |filename| File.join(local_path, filename) }
@@ -573,11 +596,18 @@ module Core
       end
     end
 
-    def self.update_git_service(service_config)
+    def self.update_git_service(service_config, deploys_allowed: true)
       name = service_config[:name]
       if service_config[:enabled_if] && !File.file?(service_config[:enabled_if])
         puts "Service #{name} is staged; waiting for its explicit enable marker."
         return true
+      end
+      unless deploys_allowed
+        unless recovery_required?(service_config)
+          puts "Free space is below the deploy reserve; leaving #{name} on its current release."
+          return :paused
+        end
+        puts "Free space is below the deploy reserve, but #{name} is not running; recovering it."
       end
       local_path = service_config[:local_path]
       install_cmd = service_config[:install_cmd]

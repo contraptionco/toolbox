@@ -67,6 +67,72 @@ class GitServiceTest < Minitest::Test
     assert_equal [[:stop, 'fixture'], [:start, 'fixture']], events
   end
 
+  def test_paused_deploys_leave_a_running_container_on_its_current_release
+    Dir.mktmpdir do |directory|
+      service = { name: 'fixture', local_path: directory, container_config: { image_name: 'fixture' } }
+      result = nil
+      output, = capture_output do
+        Core::GitService.stub(:prepare_release, ->(_service) { flunk 'release preparation must not run' }) do
+          Core::DockerService.stub(:container_running?, true) do
+            result = Core::GitService.update_git_service(service, deploys_allowed: false)
+          end
+        end
+      end
+      assert_equal :paused, result
+      assert_includes output, 'leaving fixture on its current release'
+    end
+  end
+
+  def test_paused_deploys_still_recover_a_stopped_container
+    Dir.mktmpdir do |directory|
+      service = { name: 'fixture', local_path: directory, container_config: { image_name: 'fixture' } }
+      output, = capture_output do
+        Core::GitService.stub(:prepare_release, ->(_service) { raise 'entered recovery' }) do
+          Core::DockerService.stub(:container_running?, false) do
+            error = assert_raises(RuntimeError) { Core::GitService.update_git_service(service, deploys_allowed: false) }
+            assert_equal 'entered recovery', error.message
+          end
+        end
+      end
+      assert_includes output, 'recovering it'
+    end
+  end
+
+  def test_paused_deploys_recover_compose_services_only_when_down
+    Dir.mktmpdir do |directory|
+      service = { name: 'wiki', local_path: directory, use_compose: true }
+      [["container-id\n", :paused], ["\n", :recovered]].each do |stdout, expected|
+        result = nil
+        capture_output do
+          Core::GitService.stub(:run_command, ->(*_arguments, **_options) { [stdout, '', FakeStatus.new(true)] }) do
+            Core::GitService.stub(:prepare_release, ->(_service) { throw :recovered, :recovered }) do
+              result = catch(:recovered) { Core::GitService.update_git_service(service, deploys_allowed: false) }
+            end
+          end
+        end
+        assert_equal expected, result
+      end
+    end
+  end
+
+  def test_paused_deploys_use_readiness_for_supervised_compose_services
+    Dir.mktmpdir do |directory|
+      service = { name: 'bully', local_path: directory, use_compose: true, compose_file: File.join(directory, 'compose.json'),
+                  compose_readiness_services: %w[app proxy] }
+      [[true, :paused], [false, :recovered]].each do |healthy, expected|
+        result = nil
+        capture_output do
+          Core::GitService.stub(:compose_recovery_required?, ->(_path, _file, services) { assert_equal %w[app proxy], services; !healthy }) do
+            Core::GitService.stub(:prepare_release, ->(_service) { throw :recovered, :recovered }) do
+              result = catch(:recovered) { Core::GitService.update_git_service(service, deploys_allowed: false) }
+            end
+          end
+        end
+        assert_equal expected, result
+      end
+    end
+  end
+
   def test_docker_build_never_receives_runtime_secrets_as_build_args
     command = nil
     runner = lambda do |*arguments, **_options|
