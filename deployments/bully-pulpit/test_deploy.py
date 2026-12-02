@@ -57,6 +57,21 @@ class ReleaseGuardTest(unittest.TestCase):
             path.chmod(0o600)
             self.assertEqual({'EXAMPLE': 'fixture'}, release.read_env(path))
 
+    def test_prepare_requires_the_deploy_reserve_before_building(self):
+        self.assertEqual(10 * 1024**3, release.DEPLOY_FREE_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            calls = []
+            usage = type('Usage', (), {'free': release.DEPLOY_FREE_BYTES - 1})()
+            with patch.object(release, 'read_env', return_value={}), patch.object(release.secret_rules, 'validate'), \
+                    patch.object(release, 'validate_activation', return_value='a' * 64), \
+                    patch.object(release, 'command', side_effect=lambda args, **kwargs: calls.append(args)), \
+                    patch.object(release.shutil, 'disk_usage', return_value=usage):
+                with self.assertRaisesRegex(RuntimeError, 'At least 10 GiB'):
+                    release.prepare(root, root / 'source', {'TOOLBOX_RELEASE_SHA': 'c' * 40,
+                                                            'TOOLBOX_RUNTIME_ENV': str(root / 'secrets/app.env')})
+            self.assertEqual([], calls)
+
     def test_prepare_passes_only_public_build_arguments_and_preserves_backup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

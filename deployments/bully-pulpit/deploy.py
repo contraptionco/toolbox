@@ -15,6 +15,7 @@ import sys
 
 ROOT = Path('/Users/philip/data/bully-pulpit')
 HERE = Path(__file__).resolve().parent
+DEPLOY_FREE_BYTES = 10 * 1024**3
 PUBLIC_BUILD_KEYS = ('NEXT_PUBLIC_TURNSTILE_SITE_KEY', 'NEXT_PUBLIC_GOOGLE_CLIENT_ID',
                      'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', 'PHONE_NUMBER')
 SPEC = importlib.util.spec_from_file_location('bully_secret_rules', HERE / 'secrets.py')
@@ -139,8 +140,9 @@ def prepare(root=ROOT, source=None, environ=None):
     env = read_env(env_path)
     secret_rules.validate(env, require_runtime=True)
     digest = validate_activation(root, env)
-    if shutil.disk_usage(root).free < 20 * 1024**3:
-        raise RuntimeError('At least 20 GiB immediately free is required before release')
+    # Matches Toolbox's deploy reserve (Core::DiskMonitor::DEPLOY_FREE_BYTES).
+    if shutil.disk_usage(root).free < DEPLOY_FREE_BYTES:
+        raise RuntimeError('At least 10 GiB immediately free is required before release')
     scheduler = root / 'scheduler'
     scheduler.mkdir(mode=0o700, exist_ok=True)
     secret_rules.write_private(root / 'secrets/scheduler.env',

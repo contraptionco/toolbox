@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'json'
 require 'shellwords'
+require 'time'
 require_relative '../config'
 require_relative 'command_runner'
 require_relative 'one_password'
@@ -400,6 +401,103 @@ module Core
       puts 'Unused Docker image/cache pruning completed successfully.'
       true
     end
+
+    IMAGE_ID_PATTERN = /\Asha256:[a-f0-9]{64}\z/
+
+    # Removes old tags from configured release repositories, keeping the newest
+    # images plus any image a container or deployment record still uses. Tags
+    # are removed without force, so Docker itself refuses an image in use.
+    def self.prune_release_images(rules = Config::RELEASE_IMAGE_RETENTION)
+      return 0 if rules.nil? || rules.empty?
+
+      references = container_image_references
+      rules.sum { |rule| prune_release_repository(rule, references) }
+    end
+
+    def self.prune_release_repository(rule, references)
+      repository = rule.fetch(:repository)
+      keep = rule.fetch(:keep)
+      raise ArgumentError, "Invalid release image retention for #{repository}" unless keep.is_a?(Integer) && keep.positive?
+
+      recorded = Array(rule[:protected_records]).filter_map { |path| recorded_image_id(path) }
+      images = release_images(repository)
+      protected_ids = recorded | referenced_image_ids(repository, images, references)
+      newest = images.map { |image| image[:id] }.uniq.first(keep)
+      removable = images.reject { |image| newest.include?(image[:id]) || protected_ids.include?(image[:id]) }
+      return 0 if removable.empty?
+
+      puts "Removing #{removable.map { |image| image[:id] }.uniq.length} old #{repository} release image(s); " \
+           "keeping the newest #{keep} and any in use or recorded."
+      removable.count do |image|
+        reference = "#{repository}:#{image[:tag]}"
+        _stdout, stderr, status = run('image', 'rm', reference, timeout: ACTION_TIMEOUT, label: 'Docker release image removal')
+        puts "Kept #{reference}: #{stderr.to_s.strip[0, 300]}" unless status.success?
+        status.success?
+      end
+    end
+    private_class_method :prune_release_repository
+
+    # A missing record is normal before the first release. A record that exists
+    # but cannot be read stops retention for that repository.
+    def self.recorded_image_id(path)
+      return nil unless File.exist?(path)
+
+      image = JSON.parse(File.read(path)).fetch('image')
+      raise ArgumentError unless image.is_a?(String) && image.match?(IMAGE_ID_PATTERN)
+
+      image
+    rescue JSON::ParserError, KeyError, TypeError, ArgumentError, SystemCallError
+      raise "Unreadable deployment record #{File.basename(path)}; skipping release image retention"
+    end
+    private_class_method :recorded_image_id
+
+    def self.release_images(repository)
+      stdout, stderr, status = run(
+        'image', 'ls', '--no-trunc', '--format', '{{.ID}}\t{{.Tag}}\t{{.CreatedAt}}', repository,
+        timeout: QUERY_TIMEOUT, label: 'Docker release image listing'
+      )
+      raise "Docker release image listing failed: #{stderr}" unless status.success?
+
+      images = stdout.lines.map(&:strip).reject(&:empty?).map do |line|
+        id, tag, created = line.split("\t", 3)
+        raise 'Unexpected Docker release image listing' unless id.to_s.match?(IMAGE_ID_PATTERN) && tag && created
+
+        { id: id, tag: tag, created_at: Time.strptime(created.split[0, 3].join(' '), '%Y-%m-%d %H:%M:%S %z') }
+      end
+      # Untagged layers are left to the age-based prune.
+      images.reject { |image| image[:tag] == '<none>' }.sort_by { |image| [-image[:created_at].to_i, image[:tag]] }
+    rescue ArgumentError
+      raise 'Unexpected Docker release image timestamp'
+    end
+    private_class_method :release_images
+
+    # One listing call, so a transient container that exits mid-check cannot
+    # make the lookup fail. References are matched per repository below.
+    def self.container_image_references
+      stdout, stderr, status = run('ps', '--all', '--no-trunc', '--format', '{{.Image}}',
+                                   timeout: QUERY_TIMEOUT, label: 'Docker container image listing')
+      raise "Docker container image listing failed: #{stderr}" unless status.success?
+
+      stdout.split
+    end
+    private_class_method :container_image_references
+
+    def self.referenced_image_ids(repository, images, references)
+      references.flat_map do |reference|
+        if (hex = reference[/\A(?:sha256:)?([a-f0-9]{12,64})\z/, 1])
+          images.select { |image| image[:id].delete_prefix('sha256:').start_with?(hex) }.map { |image| image[:id] }
+        else
+          name, digest = reference.split('@', 2)
+          repo, tag = name.match?(%r{:[^/]+\z}) ? name.split(/:(?=[^:]+\z)/, 2) : [name, 'latest']
+          next [] unless repo == repository
+          # A digest names a registry manifest, not a local image ID.
+          raise "Container uses #{repository} by digest; skipping release image retention" if digest
+
+          images.select { |image| image[:tag] == tag }.map { |image| image[:id] }
+        end
+      end
+    end
+    private_class_method :referenced_image_ids
 
     def self.write_private_marker(path, content)
       FileUtils.mkdir_p(File.dirname(path))

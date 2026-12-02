@@ -41,21 +41,48 @@ class DiskMonitorTest < Minitest::Test
     assert_equal '/tmp/a path;literal', commands.last.last
   end
 
-  def test_reclaimable_space_cannot_replace_the_physical_reserve
-    status, output, = check_macos(free_gib: 19)
+  def test_reclaimable_space_cannot_replace_the_hard_reserve
+    status, output, = check_macos(free_gib: 4)
 
     assert status.critical?
-    assert_includes output, 'minimum: 20 GiB'
+    assert status.deploy_blocked?
+    assert_includes output, 'deploy minimum: 10 GiB; hard minimum: 5 GiB'
   end
 
-  def test_exact_physical_reserve_is_allowed
-    status, = check_macos(free_gib: 20)
+  def test_below_deploy_reserve_pauses_releases_without_stopping_the_heartbeat
+    status, output, = check_macos(free_gib: 9)
+
     refute status.critical?
+    assert status.deploy_blocked?
+    assert_equal :warning, status.level
+    assert_equal 191 * 1024**3, status.reclaimable_bytes
+    assert_includes output, 'new deploys are paused'
+  end
+
+  def test_exact_reserves_are_allowed
+    status, = check_macos(free_gib: 10)
+    refute status.deploy_blocked?
+    status, = check_macos(free_gib: 5)
+    refute status.critical?
+    assert status.deploy_blocked?
   end
 
   def test_lower_foundation_free_reading_controls_the_reserve
-    status, = check_macos(capacity: capacity_json(free_gib: 19))
+    status, = check_macos(capacity: capacity_json(free_gib: 9))
+    assert status.deploy_blocked?
+    status, = check_macos(capacity: capacity_json(free_gib: 4))
     assert status.critical?
+  end
+
+  def test_non_macos_has_no_physical_reserve
+    status = nil
+    capture_output do
+      Core::CommandRunner.stub(:capture3, [df_output(50), '', FakeStatus.new(true)]) do
+        status = Core::DiskMonitor.check('/tmp', macos: false)
+      end
+    end
+    refute status.deploy_blocked?
+    assert_equal 0, status.reclaimable_bytes
   end
 
   def test_critical_effective_usage_still_blocks
@@ -90,8 +117,11 @@ class DiskMonitorTest < Minitest::Test
   end
 
   def test_physical_reserve_still_applies_when_capacity_query_fails
-    status, = check_macos(percent: 80, free_gib: 19, capacity_success: false)
+    status, = check_macos(percent: 80, free_gib: 4, capacity_success: false)
     assert status.critical?
+    status, = check_macos(percent: 80, free_gib: 9, capacity_success: false)
+    refute status.critical?
+    assert status.deploy_blocked?
   end
 
   def test_non_macos_does_not_run_foundation_query

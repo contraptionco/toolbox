@@ -26,7 +26,10 @@ rollout. The legacy pilot containers `bully-pulpit`, `bully-pulpit-postgres`, an
 runtime files, data, volumes, images, and development checkouts. The production
 app/proxy/scheduler use distinct container names.
 Keep the public normalized Workflow deny, private runtime secrets, exact release
-image records, and durable cron attempt ledger. Follow the deployment README for
+image records, and durable cron attempt ledger. Heartbeat retention keeps the newest
+three `bully-pulpit-production` images plus every image a container or a
+deployment record (current, previous, pending) names; keep rollback images
+protected when changing it. Follow the deployment README for
 cutover and rollback; never restore an old database to undo an image deployment.
 
 The two font repositories have different hosting: `philipithomas/fonts` serves

@@ -124,6 +124,7 @@
     lastLogSource = '';
     ['disk-used','disk-free','disk-available','memory-used','memory-total','load-current','load-five','load-fifteen','cpu-count','running-count','configured-running','deploy-checked','deploy-success','deploy-branch','deploy-commit','dashboard-commit','host-uptime','inventory-count'].forEach((id) => set(id, '—'));
     ['disk-occupied','disk-reclaimable','memory-meter'].forEach((id) => { $(id).style.width = '0%'; });
+    $('disk-snapshots').hidden = true;
     $('disk-meter').setAttribute('aria-label', 'Disk utilization unavailable');
     $('deploy-checked').removeAttribute('title'); $('deploy-success').removeAttribute('title');
     $('deploy-commit').removeAttribute('title'); $('dashboard-commit').removeAttribute('title');
@@ -177,8 +178,11 @@
     set('disk-used', fixed(disk.used_percent, 0));
     set('disk-free', bytes(disk.free_bytes));
     set('disk-available', bytes(disk.available_bytes));
-    $('disk-state').className = `small-tag ${disk.level === 'critical' ? 'tone-error' : ''}`;
-    set('disk-state', disk.level === 'critical' ? 'Low free space' : 'Macintosh HD');
+    $('disk-state').className = `small-tag ${disk.level === 'critical' ? 'tone-error' : disk.deploys_paused ? 'tone-warning' : ''}`;
+    set('disk-state', disk.level === 'critical' ? 'Low free space' : disk.deploys_paused ? 'Deploys paused' : 'Macintosh HD');
+    const snapshots = disk.time_machine_snapshots;
+    $('disk-snapshots').hidden = !(Number.isInteger(snapshots) && snapshots > 0);
+    set('disk-snapshots', Number.isInteger(snapshots) && snapshots > 0 ? `${snapshots} local Time Machine ${snapshots === 1 ? 'snapshot is' : 'snapshots are'} holding space` : '');
     const raw = clamp(disk.used_percent);
     const effective = number(disk.effective_used_percent) ? clamp(disk.effective_used_percent) : raw;
     $('disk-occupied').style.width = `${Math.min(raw, effective)}%`;
@@ -227,11 +231,13 @@
       node.append(element('strong', '', `${unmanaged.length} running ${unmanaged.length === 1 ? 'container is' : 'containers are'} outside Toolbox.`), element('span', '', unmanaged.map((item) => item.name).join(', ')));
       const link = element('a', '', 'Review inventory ↓'); link.href = '#container-list'; node.append(link); messages.push(node);
     }
-    if (disk.level === 'critical') messages.push(element('div', 'warning-message', `Disk capacity is below the deployment safety threshold.${number(disk.minimum_free_bytes) ? ` At least ${bytes(disk.minimum_free_bytes)} must be immediately free.` : ''}`));
+    const diskWarnings = ['Disk capacity is below the safety threshold; the heartbeat has stopped.', 'Free space is below the deploy reserve; new releases are paused.'];
+    if (disk.level === 'critical') messages.push(element('div', 'warning-message', `${diskWarnings[0]}${number(disk.hard_minimum_free_bytes) ? ` At least ${bytes(disk.hard_minimum_free_bytes)} must be immediately free.` : ''}`));
+    else if (disk.deploys_paused) messages.push(element('div', 'warning-message', `${diskWarnings[1]}${number(disk.minimum_free_bytes) ? ` Releases resume at ${bytes(disk.minimum_free_bytes)} immediately free.` : ''}`));
     for (const warning of warnings) {
       const message = typeof warning === 'string' ? warning : warning.message || 'A host check needs attention.';
       if (unmanaged.some((item) => message === `Running container ${item.name} is not configured in Toolbox.`)) continue;
-      if (disk.level === 'critical' && message === 'Disk capacity is below the deployment safety threshold.') continue;
+      if (diskWarnings.includes(message)) continue;
       messages.push(element('div', 'warning-message', message));
     }
     for (const error of errors) messages.push(element('div', 'warning-message', `${error.source || 'Host check'}: ${error.message || 'Temporarily unavailable'}`));
