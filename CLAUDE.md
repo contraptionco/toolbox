@@ -1,8 +1,35 @@
 # Working on Toolbox
 
-This Mac mini is the production server. Toolbox runs the applications, databases,
-Cloudflare Tunnel, backups, and other host services. A scheduled macOS LaunchAgent
-invokes the heartbeat from `/Users/philip/code/toolbox` every minute.
+Production is a Mac mini (local host name `Toolbox`). Toolbox runs the
+applications, databases, Cloudflare Tunnel, backups, and other host services
+there. A scheduled macOS LaunchAgent invokes the heartbeat from
+`/Users/philip/code/toolbox` every minute. This repository is also checked out
+on development Macs, so determine which host you are on before running anything
+beyond reading files.
+
+## Determine the host first
+
+At the start of a session, before any command that touches Docker, launchctl,
+`~/data`, or `/Users/philip/code/toolbox`, run:
+
+```sh
+scutil --get LocalHostName
+test -f ~/Library/LaunchAgents/co.contraption.toolbox.heartbeat.plist && echo heartbeat-installed
+```
+
+Treat the host as **production** if the host name is `Toolbox` or the heartbeat
+LaunchAgent is installed; if the signals disagree or cannot be read, assume
+production. Only check that the plist exists; never print its contents.
+
+- **On production**, every rule below applies to the live host. Local `docker`,
+  `launchctl`, `tmutil`, and `~/data` commands act on real services and data.
+  Keep commands read-only and narrowly scoped unless the user explicitly
+  requests a production change, and say so before running one.
+- **On a development Mac**, local Docker containers, `~/data`, and
+  `/Users/philip/code/toolbox` belong to that Mac, not to production. Do not
+  report them as production state. Read production through the Toolbox MCP
+  connector (`toolbox_status`, `toolbox_containers`, `toolbox_logs`), which is
+  read-only. Development-checkout and testing rules still apply.
 
 Project skills in `.claude/skills/` hold the step-by-step procedures:
 `validate` (local checks matching CI), `dashboard-demo` (UI work against
