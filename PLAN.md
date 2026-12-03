@@ -51,16 +51,30 @@ storage buckets and credentials listed below.
 - Separate bucket (or prefix) per backup kind.
 - Enable versioning and Object Lock (or provider equivalent) with a retention
   period at least as long as the backup retention.
-- Give the host **write-only** credentials (put and list, no delete). Run pruning
-  from a separately credentialed job or rely on lifecycle rules.
-- Lifecycle rules move older objects to cheaper storage and expire them after
-  the retention period.
+- Give the host **append-only** credentials: get, put, and list (restic must
+  read its config, keys, and indexes to create snapshots; WAL-G reads to list
+  backups), with delete allowed only on restic's `locks/` prefix. Versioning and
+  Object Lock protect everything else. Test the exact policy against a scratch
+  repository before relying on it.
+- Run `restic forget --prune` and WAL-G retention (`delete retain`) from a
+  separately credentialed job, since they must delete current objects.
+- Never apply age-based expiry to **current** objects in the restic or WAL-G
+  stores: deduplicated snapshots and base backups reference objects of any age.
+  Restrict lifecycle rules to **noncurrent** versions older than the Object Lock
+  period (the remnants of a reviewed prune), plus storage-class transitions.
 
 ### 4. Automated restore tests
 
-- Weekly job: restore the latest base backup and WAL into a throwaway Postgres
-  container on a temporary port and volume, recover to "now minus 5 minutes",
-  and compare per-database table row counts with the live database.
+- Weekly job: write a canary row (unique ID and timestamp) to a small
+  Toolbox-owned table, force a WAL switch, and record the canary's commit time.
+  Restore the latest base backup and WAL into a throwaway Postgres container on
+  a temporary port and volume, recover to that recorded time, and verify the
+  canary is present, a later canary is absent, `pg_amcheck` passes, and each
+  application database opens and answers a read query. Do not compare against
+  live row counts: production keeps changing after the recovery point.
+- For the daily dump, record per-table row counts inside the same snapshot that
+  produced it (for example a `REPEATABLE READ` transaction alongside the export),
+  and compare a restored dump against those recorded counts.
 - Weekly job: `restic restore` a sample of paths into a temporary directory and
   verify checksums and that SQLite and DuckDB snapshots open.
 - Record outcomes in `.runtime/heartbeat-status.json` so the dashboard and MCP
@@ -86,8 +100,9 @@ the other services. Never copy them into a development checkout.
    egress fees, already on Cloudflare), or Backblaze B2. Decide before creating keys.
 2. **Buckets**: WAL archive, restic repository; versioning and Object Lock enabled
    at creation (Object Lock usually cannot be added later).
-3. **Write-only key** for the host (WAL-G and restic) and a separate **admin key**
-   for pruning, kept off the host or used only by a reviewed job.
+3. **Append-only key** for the host (get, put, list; delete only for restic
+   `locks/`) and a separate **admin key** for pruning and retention, kept off
+   the host or used only by a reviewed job.
 4. **WAL-G encryption key** (or pgBackRest cipher pass).
 5. **restic repository password**.
 6. Break-glass copy of items 4 and 5 outside the vault the Mac depends on. Losing
