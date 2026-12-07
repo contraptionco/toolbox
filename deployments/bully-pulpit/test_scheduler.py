@@ -19,7 +19,8 @@ class SchedulerTest(unittest.TestCase):
     def test_roster_and_utc_matches(self):
         self.assertEqual({'/api/cron/suppression-sync': '*/15 * * * *', '/api/cron/bell-retention': '17 10 * * *',
                           '/api/cron/subscriber-backup': '0 11 1 * *', '/api/cron/morning-report': '*/15 11,12 * * *',
-                          '/api/cron/analytics-report': '*/15 11,12 * * *'}, scheduler.SCHEDULES)
+                          '/api/cron/analytics-report': '*/15 11,12 * * *',
+                          '/api/cron/post-report': '20 * * * *'}, scheduler.SCHEDULES)
         self.assertEqual(['/api/cron/bell-retention'], scheduler.due(dt.datetime(2026,11,27,10,17,tzinfo=dt.timezone.utc)))
         self.assertEqual(4, len(scheduler.due(dt.datetime(2026,12,1,11,0,tzinfo=dt.timezone.utc))))
     def test_daily_reports_share_both_dst_safe_morning_windows(self):
@@ -33,6 +34,28 @@ class SchedulerTest(unittest.TestCase):
             with self.subTest(hour=hour, minute=minute):
                 now = dt.datetime(2026,11,27,hour,minute,tzinfo=dt.timezone.utc)
                 self.assertTrue(reports.isdisjoint(scheduler.due(now)))
+    def test_post_report_scan_runs_hourly_at_twenty_past(self):
+        for hour in range(24):
+            with self.subTest(hour=hour):
+                now = dt.datetime(2026,12,7,hour,20,tzinfo=dt.timezone.utc)
+                self.assertIn('/api/cron/post-report', scheduler.due(now))
+        for minute in (0, 15, 19, 21, 45):
+            with self.subTest(minute=minute):
+                now = dt.datetime(2026,12,7,11,minute,tzinfo=dt.timezone.utc)
+                self.assertNotIn('/api/cron/post-report', scheduler.due(now))
+    def test_post_report_failure_waits_for_next_hour(self):
+        now = dt.datetime(2026,12,7,14,20,tzinfo=dt.timezone.utc)
+        sent = []
+        scheduler.tick(self.db, now, 'primary', 'fixture', lambda path,_: sent.append(path) or 404)
+        self.assertEqual(['/api/cron/post-report'], sent)
+        self.assertFalse(scheduler.healthy(self.db, now.timestamp()))
+        scheduler.tick(self.db, now, 'primary', 'fixture', lambda *_: self.fail('same-minute retry'))
+        # Tick every minute, as the dispatcher does, so other jobs are not missed.
+        for minutes in range(1, 61):
+            later = now + dt.timedelta(minutes=minutes)
+            scheduler.tick(self.db, later, 'primary', 'fixture', lambda path,_: sent.append(path) or 200)
+        self.assertEqual(2, sent.count('/api/cron/post-report'))
+        self.assertTrue(scheduler.healthy(self.db, later.timestamp()))
     def test_parallel_never_claims_or_sends(self):
         scheduler.tick(self.db, dt.datetime(2026,12,1,11,0,tzinfo=dt.timezone.utc), 'parallel', '', lambda *_: self.fail('parallel send'))
         self.assertEqual(0, self.db.execute('SELECT count(*) FROM attempts').fetchone()[0])

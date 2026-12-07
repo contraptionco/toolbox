@@ -19,6 +19,7 @@ SCHEDULES = {
     '/api/cron/subscriber-backup': '0 11 1 * *',
     '/api/cron/morning-report': '*/15 11,12 * * *',
     '/api/cron/analytics-report': '*/15 11,12 * * *',
+    '/api/cron/post-report': '20 * * * *',
 }
 
 
@@ -28,6 +29,7 @@ def due(now):
         paths.append('/api/cron/suppression-sync')
         if now.hour in (11, 12):
             paths.extend(('/api/cron/morning-report', '/api/cron/analytics-report'))
+    if now.minute == 20: paths.append('/api/cron/post-report')
     if (now.hour, now.minute) == (10, 17): paths.append('/api/cron/bell-retention')
     if (now.day, now.hour, now.minute) == (1, 11, 0): paths.append('/api/cron/subscriber-backup')
     return paths

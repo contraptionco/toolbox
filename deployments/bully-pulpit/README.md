@@ -170,7 +170,7 @@ analytics containers, and one-shot migration containers are outside this retirem
 
 ## Scheduled work
 
-`scheduler.py` dispatches five UTC schedules:
+`scheduler.py` dispatches six UTC schedules:
 
 | Route | Schedule |
 | --- | --- |
@@ -179,6 +179,7 @@ analytics containers, and one-shot migration containers are outside this retirem
 | subscriber-backup | `0 11 1 * *` |
 | morning-report | `*/15 11,12 * * *` |
 | analytics-report | `*/15 11,12 * * *` |
+| post-report | `20 * * * *` |
 
 The scheduler does nothing unless its role is primary. A persistent SQLite ledger
 under `scheduler/` transactionally claims each route and UTC minute before its
@@ -202,6 +203,13 @@ Do not deploy the scheduler first: an old app returns 404 and the attempt become
 unhealthy. Preserve the SQLite ledger and let normal heartbeat readiness select
 the release; do not run development orchestration against production. A rollback
 that removes the route must restore its matching frozen scheduler configuration.
+
+The post-report schedule polls `/api/cron/post-report` hourly at 20 minutes past
+each UTC hour. The app owns timing: it emails admins one report per newsletter
+post about 24 hours after the post's first SES acceptance, with a bounded catch-up
+window and its own durable deduplication, so a failed or missed hour is retried by
+the next hourly scan rather than by the scheduler. It requires an application
+release with that route, and the same app-first ordering and rollback rule apply.
 
 ## Development checks
 
