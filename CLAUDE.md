@@ -246,3 +246,7 @@ calendar day. Deploy its app route before the scheduler entry, or coordinate the
 reviewed app and Toolbox merges under the heartbeat maintenance lock. Preserve
 the existing attempt ledger and all other schedules; rollback the matching frozen
 scheduler configuration when rolling back to an app without this route.
+The post performance email polls `/api/cron/post-report` hourly at 20 minutes past
+each UTC hour; the app decides which posts are due (about 24 hours after their
+first newsletter delivery) and owns catch-up and deduplication. The same app-first
+ordering and matching-rollback rule apply.
