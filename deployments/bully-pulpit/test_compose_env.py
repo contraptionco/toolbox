@@ -24,13 +24,15 @@ class ComposeEnvironmentTest(unittest.TestCase):
         database_url = 'postgres://fixture:' + password + '@postgres/fixture'
         with tempfile.TemporaryDirectory(prefix='bully-compose-env-test-') as directory:
             root = Path(directory)
+            shutil.copyfile(Path(__file__).with_name('compose.yml'), root / 'compose.yml')
+            (root / 'editorial.env').write_text('EDITORIAL_JOBS_ENABLED=1\n')
             secrets = root / 'secrets'
             secrets.mkdir()
             (secrets / 'scheduler.env').write_text('CRON_SECRET=' + password + '\n')
             (secrets / 'app.env').write_text('DATABASE_URL=' + database_url + '\n')
             result = subprocess.run(
                 [docker, 'compose', '--project-directory', directory,
-                 '-f', str(Path(__file__).with_name('compose.yml')),
+                 '-f', str(root / 'compose.yml'),
                  'config', '--format', 'json'],
                 env={**os.environ, 'BULLY_RUNTIME_DIR': directory,
                      'BULLY_IMAGE': 'fixture-image:unused', 'BULLY_HOST_UID': '1000', 'BULLY_HOST_GID': '1000',
@@ -46,14 +48,16 @@ class ComposeEnvironmentTest(unittest.TestCase):
             release_env.write_text('BULLY_RUNTIME_DIR=' + directory + '\nBULLY_IMAGE=fixture-image:unused\nBULLY_HOST_UID=1000\nBULLY_HOST_GID=1000\n')
             wrapper = root / 'compose.json'
             wrapper.write_text(json.dumps({'name': 'bully-pulpit-production', 'include': [{
-                'path': str(Path(__file__).with_name('compose.yml')),
-                'project_directory': str(Path(__file__).parent), 'env_file': str(release_env)}]}))
+                'path': str(root / 'compose.yml'),
+                'project_directory': directory, 'env_file': str(release_env)}]}))
             included = subprocess.run([docker, 'compose', '-f', str(wrapper), 'config', '--format', 'json'],
                                       env={'PATH': os.environ['PATH'], 'DOCKER_HOST': 'unix:///nonexistent/bully-compose-test.sock'},
                                       capture_output=True, text=True, timeout=30)
             self.assertEqual(0, included.returncode, included.stderr)
             self.assertEqual('fixture-image:unused', json.loads(included.stdout)['services']['app']['image'])
             services = json.loads(result.stdout)['services']
+            self.assertEqual('1', services['app']['environment']['EDITORIAL_JOBS_ENABLED'])
+            self.assertEqual('1', json.loads(included.stdout)['services']['app']['environment']['EDITORIAL_JOBS_ENABLED'])
             self.assertNotIn('postgres', services)
             self.assertEqual('toolbox_network', json.loads(result.stdout)['networks']['database']['name'])
             # Canonical Compose output escapes each literal $ as $$ so that
@@ -77,6 +81,7 @@ class ComposeEnvironmentTest(unittest.TestCase):
             (root / 'secrets').mkdir()
             (root / 'secrets/app.env').write_text('JWT_SECRET=app-only\nDATABASE_URL=private-db-fixture\nOPENAI_API_KEY=app-only\n')
             (root / 'secrets/scheduler.env').write_text('CRON_SECRET=scheduler-only\n')
+            (root / 'editorial.env').write_text('EDITORIAL_JOBS_ENABLED=0\n')
             (root / 'analytics.env').write_text('ANALYTICS_TOKEN=fixture-only-service-token\n')
             for name in ['compose.yml', 'analytics.compose.yml', 'nginx.conf', 'scheduler.py']:
                 shutil.copyfile(Path(__file__).with_name(name), root / name)
@@ -100,6 +105,8 @@ class ComposeEnvironmentTest(unittest.TestCase):
             self.assertTrue(config['networks']['analytics']['internal'])
             self.assertNotIn('ports', analytics)
             self.assertTrue(analytics['read_only'])
+            self.assertEqual('0', app['environment']['EDITORIAL_JOBS_ENABLED'])
+            self.assertNotIn('EDITORIAL_JOBS_ENABLED', analytics['environment'])
             self.assertEqual('app-only', app['environment']['JWT_SECRET'])
             self.assertEqual('http://analytics:4100', app['environment']['ANALYTICS_URL'])
             self.assertEqual(app['environment']['ANALYTICS_TOKEN'], analytics['environment']['ANALYTICS_TOKEN'])
