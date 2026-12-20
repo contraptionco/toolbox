@@ -128,6 +128,20 @@ def prepare_analytics(root):
     return 'ANALYTICS_TOKEN=' + env['ANALYTICS_TOKEN'] + '\n'
 
 
+def editorial_jobs(source, env):
+    """Expose a single runtime switch, never storage secrets, to the scheduler."""
+    if env.get('DEPLOYMENT_ROLE') != 'primary' or env.get('EDITORIAL_JOBS_ENABLED', '1') != '1':
+        return '0'
+    for route in ('editorial', 'postcard-draft'):
+        if not (source / 'src/app/api/cron' / route / 'route.ts').is_file():
+            return '0'
+    for purpose in ('MEDIA', 'BACKUP'):
+        for key in ('BUCKET', 'REGION', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY'):
+            if not env.get(f'EDITORIAL_{purpose}_{key}', '').strip():
+                return '0'
+    return '1'
+
+
 def prepare(root=ROOT, source=None, environ=None):
     environ = os.environ if environ is None else environ
     source = Path.cwd() if source is None else Path(source)
@@ -145,12 +159,13 @@ def prepare(root=ROOT, source=None, environ=None):
         raise RuntimeError('At least 10 GiB immediately free is required before release')
     scheduler = root / 'scheduler'
     scheduler.mkdir(mode=0o700, exist_ok=True)
+    jobs = 'EDITORIAL_JOBS_ENABLED=' + editorial_jobs(source, env) + '\n'
     secret_rules.write_private(root / 'secrets/scheduler.env',
-                               'DEPLOYMENT_ROLE=' + env['DEPLOYMENT_ROLE'] + '\nCRON_SECRET=' + env['CRON_SECRET'] + '\n' +
-                               'EDITORIAL_JOBS_ENABLED=' + ('1' if env.get('EDITORIAL_JOBS_ENABLED') == '1' else '0') + '\n')
+                               'DEPLOYMENT_ROLE=' + env['DEPLOYMENT_ROLE'] + '\nCRON_SECRET=' + env['CRON_SECRET'] + '\n')
     analytics_enabled = analytics_capable(source)
     analytics_env = prepare_analytics(root) if analytics_enabled else None
     contents = {name: (HERE / name).read_text() for name in ('compose.yml', 'nginx.conf', 'scheduler.py')}
+    contents['editorial.env'] = jobs
     if analytics_enabled:
         contents['analytics.compose.yml'] = (HERE / 'analytics.compose.yml').read_text()
     public = {key: env[key] for key in PUBLIC_BUILD_KEYS if env.get(key)}

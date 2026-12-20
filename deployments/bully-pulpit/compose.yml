@@ -12,6 +12,8 @@ x-app: &app
   env_file:
     - path: ${BULLY_RUNTIME_DIR:?private runtime required}/secrets/app.env
       format: raw
+    - path: ./editorial.env
+      format: raw
   environment:
     NODE_ENV: production
     APP_RUNTIME: toolbox
@@ -77,6 +79,8 @@ services:
     command: [python3, -B, /scheduler.py]
     env_file:
       - path: ${BULLY_RUNTIME_DIR}/secrets/scheduler.env
+        format: raw
+      - path: ./editorial.env
         format: raw
     volumes:
       - ./scheduler.py:/scheduler.py:ro
