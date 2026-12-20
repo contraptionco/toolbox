@@ -23,6 +23,10 @@ SCHEDULES = {
 }
 
 
+EDITORIAL = '/api/cron/editorial'
+POSTCARD = '/api/cron/postcard-draft'
+
+
 def due(now):
     paths = []
     if now.minute % 15 == 0:
@@ -32,6 +36,10 @@ def due(now):
     if now.minute == 20: paths.append('/api/cron/post-report')
     if (now.hour, now.minute) == (10, 17): paths.append('/api/cron/bell-retention')
     if (now.day, now.hour, now.minute) == (1, 11, 0): paths.append('/api/cron/subscriber-backup')
+    if os.environ.get('EDITORIAL_JOBS_ENABLED') == '1':
+        if (now.day, now.hour, now.minute) == (1, 12, 5):
+            paths.append(POSTCARD)
+        paths.append(EDITORIAL)
     return paths
 
 
@@ -98,8 +106,10 @@ def healthy(db, timestamp):
     heartbeat = db.execute('SELECT seen,role FROM heartbeat WHERE id=1').fetchone()
     if not heartbeat or timestamp - heartbeat[0] > 600: return False
     if heartbeat[1] != 'primary': return True
-    latest = db.execute('SELECT a.status,a.minute FROM attempts a JOIN (SELECT path,max(minute) minute FROM attempts GROUP BY path) b USING(path,minute)').fetchall()
-    return all(status == 'success' or (status == 'running' and timestamp - minute * 60 < 600) for status, minute in latest)
+    latest = db.execute('SELECT a.status,a.minute,a.path FROM attempts a JOIN (SELECT path,max(minute) minute FROM attempts GROUP BY path) b USING(path,minute)').fetchall()
+    if os.environ.get('EDITORIAL_JOBS_ENABLED') != '1':
+        latest = [row for row in latest if row[2] not in (EDITORIAL, POSTCARD)]
+    return all(status == 'success' or (status == 'running' and timestamp - minute * 60 < 600) for status, minute, _ in latest)
 
 
 def main():

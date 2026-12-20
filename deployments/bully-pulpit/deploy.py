@@ -146,7 +146,8 @@ def prepare(root=ROOT, source=None, environ=None):
     scheduler = root / 'scheduler'
     scheduler.mkdir(mode=0o700, exist_ok=True)
     secret_rules.write_private(root / 'secrets/scheduler.env',
-                               'DEPLOYMENT_ROLE=' + env['DEPLOYMENT_ROLE'] + '\nCRON_SECRET=' + env['CRON_SECRET'] + '\n')
+                               'DEPLOYMENT_ROLE=' + env['DEPLOYMENT_ROLE'] + '\nCRON_SECRET=' + env['CRON_SECRET'] + '\n' +
+                               'EDITORIAL_JOBS_ENABLED=' + ('1' if env.get('EDITORIAL_JOBS_ENABLED') == '1' else '0') + '\n')
     analytics_enabled = analytics_capable(source)
     analytics_env = prepare_analytics(root) if analytics_enabled else None
     contents = {name: (HERE / name).read_text() for name in ('compose.yml', 'nginx.conf', 'scheduler.py')}

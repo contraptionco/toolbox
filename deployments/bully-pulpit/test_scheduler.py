@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location('bully_scheduler', Path(__file__).with_name('scheduler.py'))
 scheduler = importlib.util.module_from_spec(SPEC)
@@ -16,6 +17,20 @@ class SchedulerTest(unittest.TestCase):
         self.db = scheduler.connect(self.path)
     def tearDown(self):
         self.db.close(); self.temp.cleanup()
+    @patch.dict('os.environ', EDITORIAL_JOBS_ENABLED='1')
+    def test_editorial_opt_in_primary_and_once(self):
+        now = dt.datetime(2027, 1, 1, 12, 5, tzinfo=dt.timezone.utc)
+        calls = []
+        send = lambda path, _: calls.append(path) or 200
+        scheduler.tick(self.db, now, 'parallel', '', send)
+        self.assertEqual([], calls)
+        for _ in range(2):
+            scheduler.tick(self.db, now, 'primary', 'fixture', send)
+        self.assertEqual([scheduler.POSTCARD, scheduler.EDITORIAL], calls)
+        self.assertEqual([scheduler.EDITORIAL], scheduler.due(now.replace(day=2)))
+        with patch.dict('os.environ', EDITORIAL_JOBS_ENABLED='true'):
+            self.assertEqual([], scheduler.due(now))
+
     def test_roster_and_utc_matches(self):
         self.assertEqual({'/api/cron/suppression-sync': '*/15 * * * *', '/api/cron/bell-retention': '17 10 * * *',
                           '/api/cron/subscriber-backup': '0 11 1 * *', '/api/cron/morning-report': '*/15 11,12 * * *',
