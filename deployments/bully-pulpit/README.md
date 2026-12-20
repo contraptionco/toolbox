@@ -279,3 +279,13 @@ Default event retention is 730 days. Backups retain up to seven further days;
 account erasure removes linked events and invalidates prior local snapshots in
 the service. Raw IPs, browser identifiers and identified session histories remain
 admin-only. No Cloudflare ingress or public analytics service route is added.
+
+### Optional editorial jobs
+
+The Bully Pulpit runtime field `EDITORIAL_JOBS_ENABLED=1` adds the primary-only
+editorial scan once per UTC minute and the following month's private Postcard
+draft at 12:05 UTC on the first. All other values leave both disabled. Existing
+job claim semantics apply. Enable only after the app exposes both routes, media
+and editorial recovery have been verified, and GitHub draft creation has been
+retired. The scheduler receives the flag and cron secret, never AWS credentials.
+Disable and refresh the scheduler before rolling back to an older app image.
