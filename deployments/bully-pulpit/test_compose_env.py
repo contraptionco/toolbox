@@ -58,6 +58,8 @@ class ComposeEnvironmentTest(unittest.TestCase):
             services = json.loads(result.stdout)['services']
             self.assertEqual('1', services['app']['environment']['EDITORIAL_JOBS_ENABLED'])
             self.assertEqual('1', json.loads(included.stdout)['services']['app']['environment']['EDITORIAL_JOBS_ENABLED'])
+            self.assertEqual('1', services['scheduler']['environment']['EDITORIAL_JOBS_ENABLED'])
+            self.assertNotIn('DATABASE_URL', services['scheduler']['environment'])
             self.assertNotIn('postgres', services)
             self.assertEqual('toolbox_network', json.loads(result.stdout)['networks']['database']['name'])
             # Canonical Compose output escapes each literal $ as $$ so that
@@ -106,6 +108,7 @@ class ComposeEnvironmentTest(unittest.TestCase):
             self.assertNotIn('ports', analytics)
             self.assertTrue(analytics['read_only'])
             self.assertEqual('0', app['environment']['EDITORIAL_JOBS_ENABLED'])
+            self.assertEqual('0', config['services']['scheduler']['environment']['EDITORIAL_JOBS_ENABLED'])
             self.assertNotIn('EDITORIAL_JOBS_ENABLED', analytics['environment'])
             self.assertEqual('app-only', app['environment']['JWT_SECRET'])
             self.assertEqual('http://analytics:4100', app['environment']['ANALYTICS_URL'])

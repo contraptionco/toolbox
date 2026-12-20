@@ -80,6 +80,8 @@ services:
     env_file:
       - path: ${BULLY_RUNTIME_DIR}/secrets/scheduler.env
         format: raw
+      - path: ./editorial.env
+        format: raw
     volumes:
       - ./scheduler.py:/scheduler.py:ro
       - ${BULLY_RUNTIME_DIR}/scheduler:/state

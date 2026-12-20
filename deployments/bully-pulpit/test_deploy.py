@@ -105,7 +105,7 @@ class ReleaseGuardTest(unittest.TestCase):
             self.assertNotIn('AWS_', (root / 'secrets/scheduler.env').read_text())
             jobs = (Path(pending['infrastructure']) / 'editorial.env').read_text()
             self.assertEqual('EDITORIAL_JOBS_ENABLED=0\n', jobs)
-            self.assertIn(jobs, (root / 'secrets/scheduler.env').read_text())
+            self.assertNotIn('EDITORIAL_JOBS_ENABLED', (root / 'secrets/scheduler.env').read_text())
             release.record(root)
             self.assertEqual(pending['image'], json.loads((root / 'deployment.json').read_text())['image'])
 

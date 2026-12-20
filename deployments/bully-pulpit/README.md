@@ -293,3 +293,9 @@ file contains only this value, and the scheduler never receives AWS keys.
 Verify storage recovery before configuring the buckets and disable GitHub
 draft generation before enabling editing. Publishing and editing retain
 independent database switches. Existing scheduler claim semantics apply.
+
+The shared scheduler.env contains only the role and cron secret. Restore
+the matching frozen Compose wrapper and recreate the scheduler with the app
+on rollback. Releases predating editorial.env see no shared job flag and
+default to disabled. Confirm the scheduler uses the rolled-back setting
+before resuming traffic. Never reuse a newer scheduler with an older image.
