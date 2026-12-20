@@ -280,12 +280,16 @@ account erasure removes linked events and invalidates prior local snapshots in
 the service. Raw IPs, browser identifiers and identified session histories remain
 admin-only. No Cloudflare ingress or public analytics service route is added.
 
-### Optional editorial jobs
+### Editorial jobs
 
-The Bully Pulpit runtime field `EDITORIAL_JOBS_ENABLED=1` adds the primary-only
-editorial scan once per UTC minute and the following month's private Postcard
-draft at 12:05 UTC on the first. All other values leave both disabled. Existing
-job claim semantics apply. Enable only after the app exposes both routes, media
-and editorial recovery have been verified, and GitHub draft creation has been
-retired. The scheduler receives the flag and cron secret, never AWS credentials.
-Disable and refresh the scheduler before rolling back to an older app image.
+The primary deployment runs editorial maintenance once per UTC minute and
+prepares the next private Postcard at 12:05 UTC on the first. This defaults
+on only when the verified release contains both cron routes and both sets
+of storage settings are complete. Set EDITORIAL_JOBS_ENABLED=0 in the runtime
+vault to pause both jobs. The only accepted explicit enable value is 1.
+The scheduler and app receive the same computed value. The frozen editorial.env
+file contains only this value, and the scheduler never receives AWS keys.
+
+Verify storage recovery before configuring the buckets and disable GitHub
+draft generation before enabling editing. Publishing and editing retain
+independent database switches. Existing scheduler claim semantics apply.

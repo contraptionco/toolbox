@@ -12,6 +12,8 @@ x-app: &app
   env_file:
     - path: ${BULLY_RUNTIME_DIR:?private runtime required}/secrets/app.env
       format: raw
+    - path: ./editorial.env
+      format: raw
   environment:
     NODE_ENV: production
     APP_RUNTIME: toolbox

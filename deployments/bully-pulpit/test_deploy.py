@@ -103,8 +103,33 @@ class ReleaseGuardTest(unittest.TestCase):
             self.assertEqual('sha256:' + 'b' * 64, pending['image'])
             self.assertFalse((root / 'deployment.json').exists())
             self.assertNotIn('AWS_', (root / 'secrets/scheduler.env').read_text())
+            jobs = (Path(pending['infrastructure']) / 'editorial.env').read_text()
+            self.assertEqual('EDITORIAL_JOBS_ENABLED=0\n', jobs)
+            self.assertIn(jobs, (root / 'secrets/scheduler.env').read_text())
             release.record(root)
             self.assertEqual(pending['image'], json.loads((root / 'deployment.json').read_text())['image'])
+
+
+class EditorialJobsTest(unittest.TestCase):
+    def test_default_requires_primary_both_routes_and_complete_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            env = {'DEPLOYMENT_ROLE': 'primary'}
+            storage = {f'EDITORIAL_{purpose}_{field}': 'fixture'
+                       for purpose in ('MEDIA', 'BACKUP')
+                       for field in ('BUCKET', 'REGION', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY')}
+            env.update(storage)
+            for route in ('editorial', 'postcard-draft'):
+                self.assertEqual('0', release.editorial_jobs(source, env))
+                path = source / 'src/app/api/cron' / route / 'route.ts'
+                path.parent.mkdir(parents=True)
+                path.touch()
+            self.assertEqual('1', release.editorial_jobs(source, env))
+            for field in storage:
+                self.assertEqual('0', release.editorial_jobs(source, {**env, field: ' '}))
+            for field, value in [('DEPLOYMENT_ROLE', 'parallel'), ('EDITORIAL_JOBS_ENABLED', '0'),
+                                 ('EDITORIAL_JOBS_ENABLED', 'true')]:
+                self.assertEqual('0', release.editorial_jobs(source, {**env, field: value}))
 
 
 if __name__ == '__main__': unittest.main()
