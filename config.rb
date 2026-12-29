@@ -267,6 +267,23 @@ module Config
         }
       },
       auto_update: true
+    },
+    {
+      name: 'uniease-homekit',
+      repo_url: 'git@github.com:philipithomas/uniease-homekit.git',
+      local_path: "#{CODE_DIR}/uniease-homekit",
+      branch: 'main',
+      # Merging configuration alone must not start a second bridge beside the
+      # standalone LaunchAgent. Create this marker after retiring that job.
+      enabled_if: "#{DATA_DIR}/uniease-homekit/enabled.json",
+      # Both fields arrive as one CSV row, which Compose mounts as a secret file.
+      env_config: { type: '1password', item: 'UniEase', field: 'username,password' },
+      env_file_path: "#{DATA_DIR}/uniease-homekit/login.csv",
+      # The licensed player archive is not in Git. The build verifies its checksums.
+      build_cmd: "UNIEASE_VENDOR_DIR='#{DATA_DIR}/uniease-homekit/vendor' python3 probe bridge-build",
+      use_compose: true,
+      dashboard: { container_name: 'uniease-homekit-bridge' },
+      auto_update: true
     }
   ]
 
