@@ -59,6 +59,10 @@ deployment record (current, previous, pending) names; keep rollback images
 protected when changing it. Follow the deployment README for
 cutover and rollback; never restore an old database to undo an image deployment.
 
+The `uniease-homekit` bridge is staged behind `~/data/uniease-homekit/enabled.json`.
+Never create that marker while the standalone `nyc.ilic.uniease-bridge` LaunchAgent
+is installed, and never restart the bridge to retry a rejected login.
+
 The two font repositories have different hosting: `philipithomas/fonts` serves
 `fonts.philipithomas.com` on Vercel; its old `philipithomas-fonts` Mac deployment
 is retired. `contraptionco/fonts` still serves `fonts.contraption.co` from the

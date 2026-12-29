@@ -344,6 +344,28 @@ heartbeat detects the changed dotenv bytes, recreates Manual's containers, and
 waits for health even if the application commit has not changed. Do not edit the
 generated `.env` or disable the cache globally.
 
+### UniEase HomeKit bridge
+
+The `uniease-homekit` service runs a private bridge from its own private
+repository. Toolbox builds the verified `main` release and starts its Compose
+file, which publishes one port on loopback and does not join `toolbox_network`.
+
+The service is staged until `~/data/uniease-homekit/enabled.json` exists. Merging
+its configuration does not start it. Retire the standalone
+`nyc.ilic.uniease-bridge` LaunchAgent before creating the marker; both use the
+same container name, port, and account, and must never run together. The
+repository's README has the cutover and rollback steps.
+
+- The `username` and `password` fields of the `UniEase` 1Password item are read as
+  one CSV row into `~/data/uniease-homekit/login.csv` with owner-only permissions.
+  Compose mounts it as a secret file, so it does not appear in the container's
+  environment.
+- The licensed player archive must be in `~/data/uniease-homekit/vendor/`. The
+  build fails if its checksums do not match.
+- The container health check reports liveness, not account access. The bridge
+  retries rejected logins slowly on its own. Do not restart it to retry sooner,
+  because the provider can lock out an address after repeated failures.
+
 #### Retired Find My bridge
 
 Manual no longer reads Find My. Its calendar locations describe plans only.

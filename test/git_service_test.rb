@@ -31,6 +31,56 @@ class GitServiceTest < Minitest::Test
     refute_nil manual.dig(:dashboard, :container_name)
   end
 
+  def test_camera_bridge_stays_off_until_its_marker_exists
+    service = Marshal.load(Marshal.dump(Config::GIT_SERVICES.find { |entry| entry[:name] == 'uniease-homekit' }))
+    assert_equal 'main', service[:branch]
+    refute service[:env_file_path].start_with?("#{service[:local_path]}/")
+
+    Dir.mktmpdir do |directory|
+      repo = File.join(directory, 'repo')
+      FileUtils.mkdir_p(repo)
+      File.binwrite(File.join(repo, 'compose.yaml'), "services: {}\n")
+      marker = File.join(directory, 'enabled.json')
+      login = File.join(directory, 'login.csv')
+      service.merge!(local_path: repo, enabled_if: marker, env_file_path: login,
+                     deployment_marker_path: File.join(directory, 'bridge.head'))
+      prepared = 0
+      builds = []
+      compose_calls = []
+      lookups = []
+      row = 'fixture@example.invalid,"not,a ""real"" password"'
+      runner = ->(*_arguments, **_options) { ["container-id\n", '', FakeStatus.new(true)] }
+
+      capture_output do
+        Core::OnePassword.stub(:get_item, ->(item, field) { lookups << [item, field]; row.dup }) do
+          Core::GitService.stub(:prepare_release, ->(_config) { prepared += 1; { head: 'head', cloned: false } }) do
+            Core::GitService.stub(:with_release_snapshot, ->(path, _head, &block) { block.call(path) }) do
+              Core::GitService.stub(:run_build_command, ->(_path, command, **_options) { builds << command }) do
+                Core::GitService.stub(:run_command, runner) do
+                  Core::GitService.stub(:docker_compose_up, ->(_path, force_recreate:) { compose_calls << force_recreate }) do
+                    assert_equal true, Core::GitService.update_git_service(service)
+                    assert_equal [0, [], [], []], [prepared, builds, compose_calls, lookups]
+                    refute File.exist?(login)
+
+                    File.write(marker, '{}')
+                    2.times { Core::GitService.update_git_service(service) }
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+
+      # The second heartbeat finds the same release and login, so it starts nothing.
+      assert_equal [service[:build_cmd]], builds
+      assert_equal [true], compose_calls
+      assert_equal [['UniEase', 'username,password']], lookups.uniq
+      assert_equal row, File.binread(login)
+      assert_equal 0o600, File.stat(login).mode & 0o777
+    end
+  end
+
   def test_stopped_git_service_container_is_removed_before_start
     events = []
     service = {
